@@ -1300,11 +1300,16 @@ end
 
 
 setup_new_bsp_dm_rockbound:
-	level.map_sectors[0] = "b"::"b"
+	level.map_sectors[0] = "Outside"::"O"
+	level.map_sectors[1] = "path west"::"pw"
+	level.map_sectors[2] = "path east"::"pe"
+	level.map_sectors[3] = "paul"::"P"
 
 	level.map_baseid = 0
 	// TODO: set model origin/extents and add sector volumes for dm_rockbound.
-	waitthread append_quadprism 64 192 -1815 -459 -1834 -1061 -2343 -1080 -2465 -441 0
+	waitthread append_quadprism 0 64 67 -1251 -519 -1281 -543 -335 -249 -257 1
+	waitthread append_quadprism 0 64 -276 -233 -504 -271 -475 515 -192 542 2
+	waitthread append_quadprism -59 68 -205 971 -201 775 -736 727 -797 956 3
 
 end
 

@@ -293,6 +293,7 @@ coord_record_thread local.player:
 	local.dragging = 0
 	local.dragidx = -1
 	local.dragheightmode = 0
+	local.dragsector = -1
 
 	while (local.player != NULL)
 	{
@@ -343,31 +344,63 @@ coord_record_thread local.player:
 		{
 			if (!local.dragging && local.dragheightmode == 0)
 			{
-				local.dragheightmode = waitthread find_last_sector_horizontal_beam_at_aim local.player
-				if (local.dragheightmode == 0)
+				local.hinfo = waitthread find_last_sector_horizontal_beam_at_aim local.player
+				if (local.hinfo != NIL)
 				{
-					local.dragidx = waitthread find_last_sector_marker_at_aim local.player
-					if (local.dragidx != -1)
+					local.dragsector = local.hinfo[0]
+					local.dragheightmode = local.hinfo[1]
+				} else
+				{
+					local.minfo = waitthread find_last_sector_marker_at_aim local.player
+					if (local.minfo != NIL)
 					{
+						local.dragsector = local.minfo[0]
+						local.dragidx = local.minfo[1]
 						local.dragging = 1
+					} else
+					{
+						local.cinfo = waitthread find_current_marker_at_aim local.player
+						if (local.cinfo != NIL)
+						{
+							local.dragsector = -2
+							local.dragidx = local.cinfo[0]
+							local.dragging = 1
+						}
 					}
 				}
 			}
 			if (local.dragheightmode != 0)
 			{
-				waitthread set_last_sector_box_color local.player (waitthread get_coord_drag_color)
-				waitthread drag_last_sector_height local.player local.dragheightmode
+				waitthread set_last_sector_box_color local.player local.dragsector (waitthread get_coord_drag_color)
+				waitthread drag_last_sector_height local.player local.dragsector local.dragheightmode
 			} else if (local.dragging)
 			{
-				waitthread drag_last_sector_marker local.player local.dragidx
+				if (local.dragsector == -2)
+				{
+					waitthread drag_current_marker local.player local.dragidx
+				} else
+				{
+					waitthread drag_last_sector_marker local.player local.dragsector local.dragidx
+				}
 			}
 		} else if (local.dragging || local.dragheightmode != 0)
 		{
 			local.dragging = 0
 			local.dragidx = -1
 			local.dragheightmode = 0
-			waitthread restore_last_sector_marker_colors local.player
-			waitthread refresh_last_sector_box local.player
+			if (local.dragsector == -2)
+			{
+				waitthread restore_current_marker_color local.player local.dragidx
+			} else
+			{
+				waitthread restore_last_sector_marker_colors local.player local.dragsector
+				waitthread refresh_last_sector_box local.player local.dragsector
+			}
+			if (local.dragsector != -1 && local.dragsector != -2)
+			{
+				waitthread export_sector_info local.player local.dragsector
+			}
+			local.dragsector = -1
 		}
 
 		local.locname = waitthread get_locname_cvar
@@ -409,9 +442,9 @@ end local.closest
 
 
 find_last_sector_horizontal_beam_at_aim local.player:
-	if (local.player == NULL || local.player.mef_last_sector_markerpos == NIL)
+	if (local.player == NULL || local.player.mef_sector_markerpos == NIL)
 	{
-		end 0
+		end NIL
 	}
 
 	local.eye = (local.player gettagposition "eyes bone")
@@ -420,99 +453,130 @@ find_last_sector_horizontal_beam_at_aim local.player:
 	if (local.hit != NIL)
 	{
 		local.closestmark = 999999
-		for (local.i = 0; local.i < local.player.mef_last_sector_markerpos.size; local.i++)
+		for (local.s = 0; local.s < local.player.mef_sector_markerpos.size; local.s++)
 		{
-			local.pos = local.player.mef_last_sector_markerpos[local.i]
-			if (local.pos == NIL)
+			local.list = local.player.mef_sector_markerpos[local.s]
+			if (local.list == NIL)
 			{
 				continue
 			}
-			local.dist = vector_length(local.pos - local.hit)
-			if (local.dist < local.closestmark)
+			for (local.i = 0; local.i < local.list.size; local.i++)
 			{
-				local.closestmark = local.dist
+				local.pos = local.list[local.i]
+				if (local.pos == NIL)
+				{
+					continue
+				}
+				local.dist = vector_length(local.pos - local.hit)
+				if (local.dist < local.closestmark)
+				{
+					local.closestmark = local.dist
+				}
 			}
 		}
 		if (local.closestmark <= 96)
 		{
-			end 0
+			end NIL
 		}
 	}
 
-	local.zlow = local.player.mef_last_sector_zlow
-	local.zhigh = local.player.mef_last_sector_zhigh
-	if (local.zlow == NIL || local.zhigh == NIL)
-	{
-		local.zmin = local.player.mef_last_sector_zmin
-		if (local.zmin == NIL)
-		{
-			local.zmin = local.player.mef_last_sector_markerpos[0][2]
-		}
-		local.zlow = local.zmin + 20
-		local.zhigh = local.zlow + 180
-	}
-
+	local.bestsec = -1
 	local.bestmode = 0
 	local.bestdist = 999999
 	local.maxdist = 192
 
 	if (abs(local.eyedir[2]) > 0.01)
 	{
-		local.tlow = (local.zlow - local.eye[2]) / local.eyedir[2]
-		if (local.tlow > 0)
+		for (local.s = 0; local.s < local.player.mef_sector_markerpos.size; local.s++)
 		{
-			local.hitlow = local.eye + (local.eyedir * local.tlow)
-			local.hitlow2d = ( local.hitlow[0] local.hitlow[1] 0 )
-			for (local.i = 0; local.i < local.player.mef_last_sector_markerpos.size; local.i++)
+			local.list = local.player.mef_sector_markerpos[local.s]
+			if (local.list == NIL || local.list.size < 3)
 			{
-				local.p1 = local.player.mef_last_sector_markerpos[local.i]
-				if (local.i == (local.player.mef_last_sector_markerpos.size - 1))
+				continue
+			}
+
+			local.zlow = local.player.mef_sector_zlow[local.s]
+			local.zhigh = local.player.mef_sector_zhigh[local.s]
+			if (local.zlow == NIL || local.zhigh == NIL)
+			{
+				local.zmin = local.list[0][2]
+				local.zlow = local.zmin + 20
+				local.zhigh = local.zlow + 180
+			}
+
+			local.tlow = (local.zlow - local.eye[2]) / local.eyedir[2]
+			if (local.tlow > 0)
+			{
+				local.hitlow = local.eye + (local.eyedir * local.tlow)
+				local.hitlow2d = ( local.hitlow[0] local.hitlow[1] 0 )
+				for (local.i = 0; local.i < local.list.size; local.i++)
 				{
-					local.p2 = local.player.mef_last_sector_markerpos[0]
-				} else
-				{
-					local.p2 = local.player.mef_last_sector_markerpos[local.i + 1]
-				}
-				local.closest = waitthread closest_point_on_segment_2d local.p1 local.p2 local.hitlow
-				local.dist = vector_length(local.hitlow2d - local.closest)
-				if (local.dist <= local.maxdist && local.dist < local.bestdist)
-				{
-					local.bestdist = local.dist
-					local.bestmode = 1
+					local.p1 = local.list[local.i]
+					if (local.i == (local.list.size - 1))
+					{
+						local.p2 = local.list[0]
+					} else
+					{
+						local.p2 = local.list[local.i + 1]
+					}
+					local.closest = waitthread closest_point_on_segment_2d local.p1 local.p2 local.hitlow
+					local.dist = vector_length(local.hitlow2d - local.closest)
+					if (local.dist <= local.maxdist && local.dist < local.bestdist)
+					{
+						local.bestdist = local.dist
+						local.bestmode = 1
+						local.bestsec = local.s
+					}
 				}
 			}
-		}
 
-		local.thigh = (local.zhigh - local.eye[2]) / local.eyedir[2]
-		if (local.thigh > 0)
-		{
-			local.highthit = local.eye + (local.eyedir * local.thigh)
-			local.highthit2d = ( local.highthit[0] local.highthit[1] 0 )
-			for (local.i = 0; local.i < local.player.mef_last_sector_markerpos.size; local.i++)
+			local.thigh = (local.zhigh - local.eye[2]) / local.eyedir[2]
+			if (local.thigh > 0)
 			{
-				local.p1 = local.player.mef_last_sector_markerpos[local.i]
-				if (local.i == (local.player.mef_last_sector_markerpos.size - 1))
+				local.highthit = local.eye + (local.eyedir * local.thigh)
+				local.highthit2d = ( local.highthit[0] local.highthit[1] 0 )
+				for (local.i = 0; local.i < local.list.size; local.i++)
 				{
-					local.p2 = local.player.mef_last_sector_markerpos[0]
-				} else
-				{
-					local.p2 = local.player.mef_last_sector_markerpos[local.i + 1]
-				}
-				local.closest = waitthread closest_point_on_segment_2d local.p1 local.p2 local.highthit
-				local.dist = vector_length(local.highthit2d - local.closest)
-				if (local.dist <= local.maxdist && local.dist < local.bestdist)
-				{
-					local.bestdist = local.dist
-					local.bestmode = 2
+					local.p1 = local.list[local.i]
+					if (local.i == (local.list.size - 1))
+					{
+						local.p2 = local.list[0]
+					} else
+					{
+						local.p2 = local.list[local.i + 1]
+					}
+					local.closest = waitthread closest_point_on_segment_2d local.p1 local.p2 local.highthit
+					local.dist = vector_length(local.highthit2d - local.closest)
+					if (local.dist <= local.maxdist && local.dist < local.bestdist)
+					{
+						local.bestdist = local.dist
+						local.bestmode = 2
+						local.bestsec = local.s
+					}
 				}
 			}
 		}
 	}
-end local.bestmode
+
+	if (local.bestsec == -1)
+	{
+		end NIL
+	}
+	local.info[0] = local.bestsec
+	local.info[1] = local.bestmode
+end local.info
 
 
-drag_last_sector_height local.player local.mode:
-	if (local.player == NULL || local.player.mef_last_sector_markerpos == NIL)
+drag_last_sector_height local.player local.secid local.mode:
+	if (local.player == NULL || local.player.mef_sector_markerpos == NIL)
+	{
+		end
+	}
+	if (local.secid < 0 || local.secid >= local.player.mef_sector_markerpos.size)
+	{
+		end
+	}
+	if (local.player.mef_sector_markerpos[local.secid] == NIL)
 	{
 		end
 	}
@@ -525,14 +589,14 @@ drag_last_sector_height local.player local.mode:
 		end
 	}
 
-	local.zlow = local.player.mef_last_sector_zlow
-	local.zhigh = local.player.mef_last_sector_zhigh
+	local.zlow = local.player.mef_sector_zlow[local.secid]
+	local.zhigh = local.player.mef_sector_zhigh[local.secid]
 	if (local.zlow == NIL || local.zhigh == NIL)
 	{
-		local.zmin = local.player.mef_last_sector_zmin
+		local.zmin = local.player.mef_sector_zmin[local.secid]
 		if (local.zmin == NIL)
 		{
-			local.zmin = local.player.mef_last_sector_markerpos[0][2]
+			local.zmin = local.player.mef_sector_markerpos[local.secid][0][2]
 		}
 		local.zlow = local.zmin + 20
 		local.zhigh = local.zlow + 180
@@ -546,7 +610,7 @@ drag_last_sector_height local.player local.mode:
 		{
 			local.zlow = local.zhigh - local.minsep
 		}
-		local.player.mef_last_sector_zlow = local.zlow
+		local.player.mef_sector_zlow[local.secid] = local.zlow
 	} else if (local.mode == 2)
 	{
 		local.zhigh = local.hit[2]
@@ -554,7 +618,7 @@ drag_last_sector_height local.player local.mode:
 		{
 			local.zhigh = local.zlow + local.minsep
 		}
-		local.player.mef_last_sector_zhigh = local.zhigh
+		local.player.mef_sector_zhigh[local.secid] = local.zhigh
 	}
 end
 
@@ -593,9 +657,9 @@ end
 
 
 find_last_sector_marker_at_aim local.player:
-	if (local.player == NULL || local.player.mef_last_sector_markerpos == NIL)
+	if (local.player == NULL || local.player.mef_sector_markerpos == NIL)
 	{
-		end -1
+		end NIL
 	}
 
 	local.eye = (local.player gettagposition "eyes bone")
@@ -603,36 +667,104 @@ find_last_sector_marker_at_aim local.player:
 	local.hit = (trace local.eye (local.eye + ( local.eyedir * 10000 )))
 	if (local.hit == NIL)
 	{
-		end -1
+		end NIL
 	}
 
+	local.bestsec = -1
 	local.bestidx = -1
 	local.bestdist = 999999
 	local.maxdist = 96
 
-	for (local.i = 0; local.i < local.player.mef_last_sector_markerpos.size; local.i++)
+	for (local.s = 0; local.s < local.player.mef_sector_markerpos.size; local.s++)
 	{
-		local.pos = local.player.mef_last_sector_markerpos[local.i]
-		if (local.pos == NIL)
+		local.list = local.player.mef_sector_markerpos[local.s]
+		if (local.list == NIL)
 		{
 			continue
 		}
-		local.dist = vector_length(local.pos - local.hit)
-		if (local.dist <= local.maxdist && local.dist < local.bestdist)
+		for (local.i = 0; local.i < local.list.size; local.i++)
 		{
-			local.bestdist = local.dist
-			local.bestidx = local.i
+			local.pos = local.list[local.i]
+			if (local.pos == NIL)
+			{
+				continue
+			}
+			local.dist = vector_length(local.pos - local.hit)
+			if (local.dist <= local.maxdist && local.dist < local.bestdist)
+			{
+				local.bestdist = local.dist
+				local.bestsec = local.s
+				local.bestidx = local.i
+			}
 		}
 	}
-end local.bestidx
+
+	if (local.bestsec == -1)
+	{
+		end NIL
+	}
+
+	local.info[0] = local.bestsec
+	local.info[1] = local.bestidx
+end local.info
 
 
-drag_last_sector_marker local.player local.idx:
-	if (local.player == NULL || local.player.mef_last_sector_markerpos == NIL)
+	find_current_marker_at_aim local.player:
+		if (local.player == NULL || local.player.mef_coordmarkerpos == NIL)
+		{
+			end NIL
+		}
+
+		local.eye = (local.player gettagposition "eyes bone")
+		local.eyedir = (angles_toforward local.player.viewangles)
+		local.hit = (trace local.eye (local.eye + ( local.eyedir * 10000 )))
+		if (local.hit == NIL)
+		{
+			end NIL
+		}
+
+		local.bestidx = -1
+		local.bestdist = 999999
+		local.maxdist = 96
+
+		for (local.i = 0; local.i < local.player.mef_coordmarkerpos.size; local.i++)
+		{
+			local.pos = local.player.mef_coordmarkerpos[local.i]
+			if (local.pos == NIL)
+			{
+				continue
+			}
+			local.dist = vector_length(local.pos - local.hit)
+			if (local.dist <= local.maxdist && local.dist < local.bestdist)
+			{
+				local.bestdist = local.dist
+				local.bestidx = local.i
+			}
+		}
+
+		if (local.bestidx == -1)
+		{
+			end NIL
+		}
+
+		local.info[0] = local.bestidx
+	end local.info
+
+
+drag_last_sector_marker local.player local.secid local.idx:
+	if (local.player == NULL || local.player.mef_sector_markerpos == NIL)
 	{
 		end
 	}
-	if (local.idx < 0 || local.idx >= local.player.mef_last_sector_markerpos.size)
+	if (local.secid < 0 || local.secid >= local.player.mef_sector_markerpos.size)
+	{
+		end
+	}
+	if (local.player.mef_sector_markerpos[local.secid] == NIL)
+	{
+		end
+	}
+	if (local.idx < 0 || local.idx >= local.player.mef_sector_markerpos[local.secid].size)
 	{
 		end
 	}
@@ -645,14 +777,61 @@ drag_last_sector_marker local.player local.idx:
 		end
 	}
 
-	local.player.mef_last_sector_markerpos[local.idx] = local.hit
-	if (local.player.mef_last_sector_markers != NIL)
+	local.player.mef_sector_markerpos[local.secid][local.idx] = local.hit
+	if (local.player.mef_sector_markers != NIL && local.player.mef_sector_markers[local.secid] != NIL)
 	{
-		local.marker = local.player.mef_last_sector_markers[local.idx]
+		local.marker = local.player.mef_sector_markers[local.secid][local.idx]
 		if (local.marker != NIL)
 		{
 			waitthread update_coord_marker_beam local.marker local.hit 1
 		}
+	}
+end
+
+
+drag_current_marker local.player local.idx:
+	if (local.player == NULL || local.player.mef_coordmarkerpos == NIL)
+	{
+		end
+	}
+	if (local.idx < 0 || local.idx >= local.player.mef_coordmarkerpos.size)
+	{
+		end
+	}
+
+	local.eye = (local.player gettagposition "eyes bone")
+	local.eyedir = (angles_toforward local.player.viewangles)
+	local.hit = (trace local.eye (local.eye + ( local.eyedir * 10000 )))
+	if (local.hit == NIL)
+	{
+		end
+	}
+
+	local.player.mef_coordmarkerpos[local.idx] = local.hit
+	if (local.player.mef_coordmarkers != NIL)
+	{
+		local.marker = local.player.mef_coordmarkers[local.idx]
+		if (local.marker != NIL)
+		{
+			waitthread update_coord_marker_beam local.marker local.hit 1
+		}
+	}
+end
+
+
+restore_current_marker_color local.player local.idx:
+	if (local.player == NULL || local.player.mef_coordmarkers == NIL)
+	{
+		end
+	}
+	if (local.idx < 0 || local.idx >= local.player.mef_coordmarkers.size)
+	{
+		end
+	}
+	local.marker = local.player.mef_coordmarkers[local.idx]
+	if (local.marker != NIL && local.marker[0] != NIL)
+	{
+		waitthread update_coord_marker_beam local.marker local.marker[0].targetpos 0
 	}
 end
 
@@ -801,11 +980,22 @@ coord_finalize_sector local.player local.locname:
 
 	if (level.mef_coord_nextsec == NIL)
 	{
-		level.mef_coord_nextsec = 0
+		level.mef_coord_nextsec = 1
 	}
 
 	local.secid = level.mef_coord_nextsec
 	level.mef_coord_nextsec++
+
+	if (local.player.mef_sector_name == NIL)
+	{
+		local.player.mef_sector_name[0] = NIL
+	}
+	if (local.player.mef_sector_abbr == NIL)
+	{
+		local.player.mef_sector_abbr[0] = NIL
+	}
+	local.player.mef_sector_name[local.secid] = local.name
+	local.player.mef_sector_abbr[local.secid] = local.abbr
 
 	local.count = local.player.mef_coordmarkerpos.size
 	local.zmin = local.player.mef_coordmarkerpos[0][2]
@@ -833,6 +1023,10 @@ coord_finalize_sector local.player local.locname:
 	if (local.zmin == local.zmax)
 	{
 		// Default extrusion height ~2m.
+		local.zmax = local.zmin + 128
+	}
+	if ((local.zmax - local.zmin) < 128)
+	{
 		local.zmax = local.zmin + 128
 	}
 
@@ -866,6 +1060,65 @@ coord_finalize_sector local.player local.locname:
 	local.zlow = local.zmin + 20
 	local.zhigh = local.zlow + 180
 	local.boxes = waitthread create_sector_box local.player local.player.mef_coordmarkerpos local.zmin local.zmax local.color local.zlow local.zhigh
+
+	if (local.player.mef_sector_markerpos == NIL)
+	{
+		local.player.mef_sector_markerpos[0] = NIL
+	}
+	if (local.player.mef_sector_markers == NIL)
+	{
+		local.player.mef_sector_markers[0] = NIL
+	}
+	if (local.player.mef_sector_boxes == NIL)
+	{
+		local.player.mef_sector_boxes[0] = NIL
+	}
+	if (local.player.mef_sector_color == NIL)
+	{
+		local.player.mef_sector_color[0] = NIL
+	}
+	if (local.player.mef_sector_zlow == NIL)
+	{
+		local.player.mef_sector_zlow[0] = NIL
+	}
+	if (local.player.mef_sector_zhigh == NIL)
+	{
+		local.player.mef_sector_zhigh[0] = NIL
+	}
+	if (local.player.mef_sector_zmin == NIL)
+	{
+		local.player.mef_sector_zmin[0] = NIL
+	}
+	if (local.player.mef_sector_zmax == NIL)
+	{
+		local.player.mef_sector_zmax[0] = NIL
+	}
+
+	local.player.mef_sector_boxes[local.secid] = local.boxes
+	local.player.mef_sector_color[local.secid] = local.color
+	local.player.mef_sector_zlow[local.secid] = local.zlow
+	local.player.mef_sector_zhigh[local.secid] = local.zhigh
+	local.player.mef_sector_zmin[local.secid] = local.zmin
+	local.player.mef_sector_zmax[local.secid] = local.zmax
+	local.player.mef_sector_markerpos[local.secid][0] = NIL
+	for (local.i = 0; local.i < local.count; local.i++)
+	{
+		local.player.mef_sector_markerpos[local.secid][local.player.mef_sector_markerpos[local.secid].size] = local.player.mef_coordmarkerpos[local.i]
+	}
+	if (local.player.mef_coordmarkers != NIL)
+	{
+		local.player.mef_sector_markers[local.secid][0] = NIL
+		local.start = local.player.mef_coordmarkers.size - local.count
+		if (local.start < 0)
+		{
+			local.start = 0
+		}
+		for (local.i = local.start; local.i < local.player.mef_coordmarkers.size; local.i++)
+		{
+			local.player.mef_sector_markers[local.secid][local.player.mef_sector_markers[local.secid].size] = local.player.mef_coordmarkers[local.i]
+		}
+	}
+
 	local.player.mef_last_sector_boxes = local.boxes
 	local.player.mef_last_sector_color = local.color
 	local.player.mef_last_sector_zmin = local.zmin
@@ -952,33 +1205,102 @@ create_sector_box local.player local.markers local.zmin local.zmax local.color l
 end local.boxes
 
 
-refresh_last_sector_box local.player:
-	if (local.player == NULL || local.player.mef_last_sector_markerpos == NIL)
+refresh_last_sector_box local.player local.secid:
+	if (local.player == NULL || local.player.mef_sector_markerpos == NIL)
 	{
 		end
 	}
-	if (local.player.mef_last_sector_markerpos.size < 3)
+	if (local.secid < 0 || local.secid >= local.player.mef_sector_markerpos.size)
+	{
+		end
+	}
+	if (local.player.mef_sector_markerpos[local.secid] == NIL || local.player.mef_sector_markerpos[local.secid].size < 3)
 	{
 		end
 	}
 
-	if (local.player.mef_last_sector_boxes != NIL)
+	if (local.player.mef_sector_boxes != NIL && local.player.mef_sector_boxes[local.secid] != NIL)
 	{
-		for (local.i = 0; local.i < local.player.mef_last_sector_boxes.size; local.i++)
+		for (local.i = 0; local.i < local.player.mef_sector_boxes[local.secid].size; local.i++)
 		{
-			if (local.player.mef_last_sector_boxes[local.i] != NIL)
+			if (local.player.mef_sector_boxes[local.secid][local.i] != NIL)
 			{
-				local.player.mef_last_sector_boxes[local.i] remove
+				local.player.mef_sector_boxes[local.secid][local.i] remove
 			}
 		}
 	}
 
-	local.count = local.player.mef_last_sector_markerpos.size
-	local.zmin = local.player.mef_last_sector_markerpos[0][2]
-	local.zmax = local.player.mef_last_sector_markerpos[0][2]
+	local.count = local.player.mef_sector_markerpos[local.secid].size
+	local.zmin = local.player.mef_sector_markerpos[local.secid][0][2]
+	local.zmax = local.player.mef_sector_markerpos[local.secid][0][2]
 	for (local.i = 1; local.i < local.count; local.i++)
 	{
-		local.pt = local.player.mef_last_sector_markerpos[local.i]
+		local.pt = local.player.mef_sector_markerpos[local.secid][local.i]
+		if (local.pt == NIL)
+		{
+			continue
+		}
+		if (local.pt[2] < local.zmin) { local.zmin = local.pt[2] }
+		if (local.pt[2] > local.zmax) { local.zmax = local.pt[2] }
+	}
+	if (local.zmin == local.zmax)
+	{
+		local.zmax = local.zmin + 128
+	}
+	if ((local.zmax - local.zmin) < 128)
+	{
+		local.zmax = local.zmin + 128
+	}
+
+	local.color = local.player.mef_sector_color[local.secid]
+	if (local.color == NIL)
+	{
+		local.color = waitthread get_coord_color
+	}
+	local.zlow = local.player.mef_sector_zlow[local.secid]
+	local.zhigh = local.player.mef_sector_zhigh[local.secid]
+	local.player.mef_sector_boxes[local.secid] = waitthread create_sector_box local.player local.player.mef_sector_markerpos[local.secid] local.zmin local.zmax local.color local.zlow local.zhigh
+	local.player.mef_sector_zmin[local.secid] = local.zmin
+	local.player.mef_sector_zmax[local.secid] = local.zmax
+end
+
+
+export_sector_info local.player local.secid:
+	if (local.player == NULL || local.player.mef_sector_markerpos == NIL)
+	{
+		end
+	}
+	if (local.secid < 0 || local.secid >= local.player.mef_sector_markerpos.size)
+	{
+		end
+	}
+	if (local.player.mef_sector_markerpos[local.secid] == NIL)
+	{
+		end
+	}
+
+	local.name = local.player.mef_sector_name[local.secid]
+	local.abbr = local.player.mef_sector_abbr[local.secid]
+	if (local.name == NIL)
+	{
+		end
+	}
+	if (local.abbr == NIL)
+	{
+		local.abbr = ""
+	}
+
+	local.count = local.player.mef_sector_markerpos[local.secid].size
+	if (local.count < 3)
+	{
+		end
+	}
+
+	local.zmin = local.player.mef_sector_markerpos[local.secid][0][2]
+	local.zmax = local.player.mef_sector_markerpos[local.secid][0][2]
+	for (local.i = 1; local.i < local.count; local.i++)
+	{
+		local.pt = local.player.mef_sector_markerpos[local.secid][local.i]
 		if (local.pt == NIL)
 		{
 			continue
@@ -991,27 +1313,50 @@ refresh_last_sector_box local.player:
 		local.zmax = local.zmin + 128
 	}
 
-	local.color = local.player.mef_last_sector_color
-	if (local.color == NIL)
+	println ("SECTOR: " + local.secid + " :: " + local.name + "|" + local.abbr)
+	println ("level.map_sectors[" + local.secid + "] = \"" + local.name + "\"::\"" + local.abbr + "\"")
+	if (local.count == 3)
 	{
-		local.color = waitthread get_coord_color
+		local.p1 = local.player.mef_sector_markerpos[local.secid][0]
+		local.p2 = local.player.mef_sector_markerpos[local.secid][1]
+		local.p3 = local.player.mef_sector_markerpos[local.secid][2]
+		println ("waitthread append_triprism " + int(local.zmin) + " " + int(local.zmax) + " " + int(local.p1[0]) + " " + int(local.p1[1]) + " " + int(local.p2[0]) + " " + int(local.p2[1]) + " " + int(local.p3[0]) + " " + int(local.p3[1]) + " " + local.secid)
+	} else if (local.count == 4)
+	{
+		local.p1 = local.player.mef_sector_markerpos[local.secid][0]
+		local.p2 = local.player.mef_sector_markerpos[local.secid][1]
+		local.p3 = local.player.mef_sector_markerpos[local.secid][2]
+		local.p4 = local.player.mef_sector_markerpos[local.secid][3]
+		println ("waitthread append_quadprism " + int(local.zmin) + " " + int(local.zmax) + " " + int(local.p1[0]) + " " + int(local.p1[1]) + " " + int(local.p2[0]) + " " + int(local.p2[1]) + " " + int(local.p3[0]) + " " + int(local.p3[1]) + " " + int(local.p4[0]) + " " + int(local.p4[1]) + " " + local.secid)
+	} else
+	{
+		local.p1 = local.player.mef_sector_markerpos[local.secid][0]
+		for (local.i = 1; local.i < (local.count - 1); local.i++)
+		{
+			local.p2 = local.player.mef_sector_markerpos[local.secid][local.i]
+			local.p3 = local.player.mef_sector_markerpos[local.secid][local.i + 1]
+			println ("waitthread append_triprism " + int(local.zmin) + " " + int(local.zmax) + " " + int(local.p1[0]) + " " + int(local.p1[1]) + " " + int(local.p2[0]) + " " + int(local.p2[1]) + " " + int(local.p3[0]) + " " + int(local.p3[1]) + " " + local.secid)
+		}
 	}
-	local.zlow = local.player.mef_last_sector_zlow
-	local.zhigh = local.player.mef_last_sector_zhigh
-	local.player.mef_last_sector_boxes = waitthread create_sector_box local.player local.player.mef_last_sector_markerpos local.zmin local.zmax local.color local.zlow local.zhigh
-	local.player.mef_last_sector_zmin = local.zmin
-	local.player.mef_last_sector_zmax = local.zmax
 end
 
 
-set_last_sector_box_color local.player local.color:
-	if (local.player == NULL || local.player.mef_last_sector_boxes == NIL)
+set_last_sector_box_color local.player local.secid local.color:
+	if (local.player == NULL || local.player.mef_sector_boxes == NIL)
 	{
 		end
 	}
-	for (local.i = 0; local.i < local.player.mef_last_sector_boxes.size; local.i++)
+	if (local.secid < 0 || local.secid >= local.player.mef_sector_boxes.size)
 	{
-		local.ent = local.player.mef_last_sector_boxes[local.i]
+		end
+	}
+	if (local.player.mef_sector_boxes[local.secid] == NIL)
+	{
+		end
+	}
+	for (local.i = 0; local.i < local.player.mef_sector_boxes[local.secid].size; local.i++)
+	{
+		local.ent = local.player.mef_sector_boxes[local.secid][local.i]
 		if (local.ent != NIL)
 		{
 			local.ent color local.color
@@ -1020,14 +1365,22 @@ set_last_sector_box_color local.player local.color:
 end
 
 
-restore_last_sector_marker_colors local.player:
-	if (local.player == NULL || local.player.mef_last_sector_markers == NIL)
+restore_last_sector_marker_colors local.player local.secid:
+	if (local.player == NULL || local.player.mef_sector_markers == NIL)
 	{
 		end
 	}
-	for (local.i = 0; local.i < local.player.mef_last_sector_markers.size; local.i++)
+	if (local.secid < 0 || local.secid >= local.player.mef_sector_markers.size)
 	{
-		local.marker = local.player.mef_last_sector_markers[local.i]
+		end
+	}
+	if (local.player.mef_sector_markers[local.secid] == NIL)
+	{
+		end
+	}
+	for (local.i = 0; local.i < local.player.mef_sector_markers[local.secid].size; local.i++)
+	{
+		local.marker = local.player.mef_sector_markers[local.secid][local.i]
 		if (local.marker != NIL && local.marker[0] != NIL)
 		{
 			local.color = local.marker[0].mef_color

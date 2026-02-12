@@ -193,6 +193,8 @@ end 1
 
 setup_bsp_dm_rockbound:
 	level.map_sectors[0] = "Outside"::"O"
+	level.map_sectors[1] = "path west"::"pw"
+	level.map_sectors[2] = "path east"::"pe"
 	// TODO: add compiled BSP data for dm_rockbound.
 end
 
